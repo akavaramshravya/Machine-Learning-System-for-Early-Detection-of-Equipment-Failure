@@ -1,0 +1,218 @@
+{% extends "base.html" %}
+{% block title %}{{ page.title }} | Predictive Maintenance{% endblock %}
+{% block breadcrumb %}{{ page.title }}{% endblock %}
+
+{% block content %}
+<section class="section">
+    <header class="page-heading">
+        <div>
+            <h1>{{ page.title }}</h1>
+            <p class="muted">{{ page.description }}</p>
+        </div>
+        <a class="button" href="{{ url_for('dashboard') }}">+ New Sensor Prediction</a>
+    </header>
+
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+        <p class="alert-banner {{ 'error' if category == 'error' else 'success' }}"
+           role="{{ 'alert' if category == 'error' else 'status' }}">
+            {{ message }}
+        </p>
+    {% endfor %}
+
+    {% if summary %}
+        <div class="stat-grid">
+            {% for label, count in summary.items() %}
+                <div class="stat-card">
+                    <span class="stat-label">{{ label }}</span>
+                    <p class="stat-value">{{ count }}</p>
+                </div>
+            {% endfor %}
+        </div>
+    {% endif %}
+
+    <div class="card">
+        {% if rows %}
+            {% if page_key == 'alerts' %}
+                {% set pills = [{"label":"All Alerts","value":"ALL"},{"label":"New","value":"New"},{"label":"Acknowledged","value":"Acknowledged"},{"label":"Resolved","value":"Resolved"}] %}
+            {% elif page_key == 'history' %}
+                {% set pills = [{"label":"All Trajectories","value":"ALL"},{"label":"Deteriorating","value":"Deteriorating"},{"label":"Stable","value":"Stable"},{"label":"Improving","value":"Improving"}] %}
+            {% else %}
+                {% set pills = [{"label":"All Units","value":"ALL"},{"label":"Critical","value":"Critical"},{"label":"Warning","value":"Warning"},{"label":"Healthy","value":"Healthy"}] %}
+            {% endif %}
+
+            <script>
+                window.__MONITORING_DATA__ = {
+                    pageKey: {{ page_key | tojson }},
+                    rows: {{ rows | tojson }},
+                    pills: {{ pills | tojson }}
+                };
+            </script>
+
+            <!-- React 18 Bento Telemetry Cards & Data Grid Explorer -->
+            <div id="react-monitoring-explorer"></div>
+
+            <!-- Structured Data Table View (default clean view) -->
+            <div id="ssr-table-container" class="table-wrapper">
+                {% if page_key == 'risk' %}
+                    <table id="monitoringTable">
+                        <thead>
+                            <tr>
+                                <th>Equipment ID</th>
+                                <th>Risk Level</th>
+                                <th>Health Score</th>
+                                <th>Health Status</th>
+                                <th>Failure Prob</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                                {% set risk = row.risk_level or 'Healthy' %}
+                                {% set hstatus = row.health_status or 'Good' %}
+                                <tr>
+                                    <th><a href="{{ url_for('equipment_detail', equipment_id=row.equipment_id) }}">{{ row.equipment_id }}</a></th>
+                                    <td><span class="badge {{ 'badge-danger' if risk == 'Critical' else ('badge-warning' if risk == 'Warning' else 'badge-success') }}">{{ risk }}</span></td>
+                                    <td><strong>{{ "%.2f"|format(row.health_score or 0) }}</strong> / 100</td>
+                                    <td><span class="badge {{ 'badge-success' if hstatus == 'Good' else ('badge-warning' if hstatus == 'Moderate' else 'badge-danger') }}">{{ hstatus }}</span></td>
+                                    <td>{{ "%.2f"|format((row.failure_probability or 0) * 100) }}%</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+
+                {% elif page_key == 'anomalies' %}
+                    <table id="monitoringTable">
+                        <thead>
+                            <tr>
+                                <th>Equipment ID</th>
+                                <th>Risk Level</th>
+                                <th>Anomaly Count</th>
+                                <th>Abnormal Sensors</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                                {% set risk = row.risk_level or 'Warning' %}
+                                <tr>
+                                    <th><a href="{{ url_for('equipment_detail', equipment_id=row.equipment_id) }}">{{ row.equipment_id }}</a></th>
+                                    <td><span class="badge {{ 'badge-danger' if risk == 'Critical' else ('badge-warning' if risk == 'Warning' else 'badge-success') }}">{{ risk }}</span></td>
+                                    <td><span class="badge">{{ row.anomaly_count }}</span></td>
+                                    <td>{{ row.abnormal_sensors }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+
+                {% elif page_key == 'alerts' %}
+                    <table id="monitoringTable">
+                        <thead>
+                            <tr>
+                                <th>Equipment ID</th>
+                                <th>Severity</th>
+                                <th>Condition</th>
+                                <th>Status</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                                {% set risk = row.risk_level or 'Warning' %}
+                                {% set st = row.status or 'New' %}
+                                <tr>
+                                    <th><a href="{{ url_for('equipment_detail', equipment_id=row.equipment_id) }}">{{ row.equipment_id }}</a></th>
+                                    <td><span class="badge {{ 'badge-danger' if risk == 'Critical' else 'badge-warning' }}">{{ risk }}</span></td>
+                                    <td>{{ row.condition }}</td>
+                                    <td><span class="badge {{ 'badge-danger' if st == 'New' else ('badge-warning' if st == 'Acknowledged' else 'badge-success') }}">{{ st }}</span></td>
+                                    <td>
+                                        {% if row.status != 'Resolved' %}
+                                            <div class="equipment-actions">
+                                                {% if row.status == 'New' %}
+                                                    <form method="post" action="{{ url_for('reports.change_alert_status', alert_id=row.alert_id) }}">
+                                                        <input type="hidden" name="status" value="Acknowledged">
+                                                        <button class="equipment-action" type="submit">Acknowledge</button>
+                                                    </form>
+                                                {% endif %}
+                                                <form method="post" action="{{ url_for('reports.change_alert_status', alert_id=row.alert_id) }}">
+                                                    <input type="hidden" name="status" value="Resolved">
+                                                    <button class="equipment-action equipment-action-history" type="submit">Resolve</button>
+                                                </form>
+                                            </div>
+                                        {% else %}
+                                            <span class="muted">Resolved</span>
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+
+                {% elif page_key == 'maintenance' %}
+                    <table id="monitoringTable">
+                        <thead>
+                            <tr>
+                                <th>Equipment ID</th>
+                                <th>Risk Level</th>
+                                <th>Issue</th>
+                                <th>Recommended Action</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                                {% set risk = row.risk_level or 'Warning' %}
+                                {% set current_status = row.status or 'Pending' %}
+                                <tr>
+                                    <th><a href="{{ url_for('equipment_detail', equipment_id=row.equipment_id) }}">{{ row.equipment_id }}</a></th>
+                                    <td><span class="badge {{ 'badge-danger' if risk == 'Critical' else ('badge-warning' if risk == 'Warning' else 'badge-success') }}">{{ risk }}</span></td>
+                                    <td><strong>{{ row.issue }}</strong></td>
+                                    <td class="muted">{{ row.recommendation }}</td>
+                                    <td>
+                                        {% if row.id %}
+                                            <form method="post" action="{{ url_for('update_maintenance', maintenance_id=row.id) }}" class="equipment-actions">
+                                                <select name="status" style="width: auto; min-height: 32px; padding: 4px 8px;">
+                                                    {% for status in ['Pending', 'In Progress', 'Completed'] %}
+                                                        <option value="{{ status }}" {% if current_status == status %}selected{% endif %}>{{ status }}</option>
+                                                    {% endfor %}
+                                                </select>
+                                                <button class="equipment-action equipment-action-history" type="submit">Save</button>
+                                            </form>
+                                        {% else %}
+                                            {{ current_status }}
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+
+                {% elif page_key == 'history' %}
+                    <table id="monitoringTable">
+                        <thead>
+                            <tr>
+                                <th>Equipment ID</th>
+                                <th>Overall Trajectory</th>
+                                <th>Health Score Trend</th>
+                                <th>Latest Health Score</th>
+                                <th>Latest Failure Prob</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                                {% set tr = row.overall_trend or 'Stable' %}
+                                <tr>
+                                    <th><a href="{{ url_for('equipment_detail', equipment_id=row.equipment_id) }}">{{ row.equipment_id }}</a></th>
+                                    <td><span class="badge {{ 'badge-danger' if tr == 'Deteriorating' else ('badge-success' if tr == 'Improving' else '') }}">{{ tr }}</span></td>
+                                    <td>{{ row.health_score_trend }}</td>
+                                    <td><strong>{{ "%.2f"|format(row.latest_health_score or 0) }}</strong> / 100</td>
+                                    <td>{{ "%.2f"|format((row.latest_failure_probability or 0) * 100) }}%</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                {% endif %}
+            </div>
+        {% else %}
+            <p class="empty-state">{{ page.empty }}</p>
+        {% endif %}
+    </div>
+</section>
+{% endblock %}

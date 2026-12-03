@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}{{ equipment.equipment_id }} | Predictive Maintenance{% endblock %}
+
+{% block content %}
+<section class="section">
+    <header class="page-heading">
+        <div>
+            <h1>Equipment Profile: {{ equipment.equipment_id }}</h1>
+            <p class="muted">{{ equipment.description or "Historical sensor observations, ML failure predictions, and health telemetry." }}</p>
+        </div>
+        <div class="toolbar-actions">
+            <a class="button-outline" href="{{ url_for('edit_equipment', equipment_id=equipment.equipment_id) }}">Edit Equipment</a>
+            <a class="button-outline" href="{{ url_for('equipment_list') }}">← Back to Registry</a>
+        </div>
+    </header>
+
+    <div class="stat-grid">
+        <div class="stat-card">
+            <span class="stat-label">Equipment ID</span>
+            <p class="stat-value" style="font-size: 1.35rem;">{{ equipment.equipment_id }}</p>
+            <span class="muted" style="font-size: 0.78rem;">Product ID: {{ equipment.product_id or "N/A" }}</span>
+        </div>
+        <div class="stat-card">
+            <span class="stat-label">Variant Type</span>
+            <p class="stat-value" style="font-size: 1.35rem;">Type {{ equipment.equipment_type }}</p>
+            <span class="muted" style="font-size: 0.78rem;">AI4I 2020 Standard</span>
+        </div>
+        <div class="stat-card">
+            <span class="stat-label">Sensor Readings</span>
+            <p class="stat-value" style="font-size: 1.35rem;">{{ sensor_readings|length }}</p>
+            <span class="muted" style="font-size: 0.78rem;">Recorded observations</span>
+        </div>
+        <div class="stat-card">
+            <span class="stat-label">ML Predictions</span>
+            <p class="stat-value" style="font-size: 1.35rem;">{{ predictions|length }}</p>
+            <span class="muted" style="font-size: 0.78rem;">Active alerts: {{ alerts|length }}</span>
+        </div>
+    </div>
+
+    <div class="detail-grid" style="margin-bottom: 18px;">
+        <section class="card" style="margin-bottom: 0;">
+            <h2>Temperature Trends (K)</h2>
+            <div class="chart-box">
+                <canvas id="temperatureChart"></canvas>
+            </div>
+        </section>
+
+        <section class="card" style="margin-bottom: 0;">
+            <h2>Rotational Speed (rpm)</h2>
+            <div class="chart-box">
+                <canvas id="speedChart"></canvas>
+            </div>
+        </section>
+    </div>
+
+    <section class="card">
+        <h2>Failure Probability Trajectory (%)</h2>
+        <div class="chart-box">
+            <canvas id="predictionChart"></canvas>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>Prediction &amp; Health Score History</h2>
+        {% if predictions %}
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Timestamp</th>
+                            <th>Prediction</th>
+                            <th>Failure Probability</th>
+                            <th>Health Score</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for prediction in predictions|reverse %}
+                            {% set is_fail = prediction.prediction_label == 'Failure' or prediction.failure_pred == 1 %}
+                            <tr>
+                                <td>{{ prediction.ts }}</td>
+                                <td>
+                                    <span class="badge {{ 'badge-danger' if is_fail else 'badge-success' }}">
+                                        {{ prediction.prediction_label }}
+                                    </span>
+                                </td>
+                                <td><strong>{{ "%.2f"|format((prediction.failure_probability or 0) * 100) }}%</strong></td>
+                                <td>{{ "%.2f"|format(prediction.health_score or 0) }} / 100</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="empty-state">No predictions recorded yet.</p>
+        {% endif %}
+    </section>
+
+    <section class="card">
+        <h2>Sensor Reading History</h2>
+        {% if sensor_readings %}
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Timestamp</th>
+                            <th>Air Temp [K]</th>
+                            <th>Process Temp [K]</th>
+                            <th>Speed [rpm]</th>
+                            <th>Torque [Nm]</th>
+                            <th>Tool Wear [min]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for reading in sensor_readings|reverse %}
+                            <tr>
+                                <td>{{ reading.ts }}</td>
+                                <td>{{ reading.air_temperature }}</td>
+                                <td>{{ reading.process_temperature }}</td>
+                                <td>{{ reading.rotational_speed }}</td>
+                                <td>{{ reading.torque }}</td>
+                                <td>{{ reading.tool_wear }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="empty-state">No sensor readings recorded yet.</p>
+        {% endif %}
+    </section>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+const sensorLabels = {{ sensor_readings | map(attribute='ts') | list | tojson }};
+const airTemperatures = {{ sensor_readings | map(attribute='air_temperature') | list | tojson }};
+const processTemperatures = {{ sensor_readings | map(attribute='process_temperature') | list | tojson }};
+const rotationalSpeeds = {{ sensor_readings | map(attribute='rotational_speed') | list | tojson }};
+const predictionLabels = {{ predictions | map(attribute='ts') | list | tojson }};
+const failureProbabilities = {{ predictions | map(attribute='failure_probability') | list | tojson }}
+    .map(v => +(v * 100).toFixed(2));
+
+if (typeof Chart !== "undefined") {
+    new Chart(document.getElementById("temperatureChart"), {
+        type: "line",
+        data: {
+            labels: sensorLabels,
+            datasets: [
+                { label: "Air Temp (K)", data: airTemperatures, borderColor: "#4f46e5", backgroundColor: "rgba(79,70,229,0.08)", tension: 0.3 },
+                { label: "Process Temp (K)", data: processTemperatures, borderColor: "#0d9488", backgroundColor: "rgba(13,148,136,0.08)", tension: 0.3 }
+            ]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+    });
+
+    new Chart(document.getElementById("speedChart"), {
+        type: "line",
+        data: {
+            labels: sensorLabels,
+            datasets: [{ label: "Speed (rpm)", data: rotationalSpeeds, borderColor: "#0284c7", backgroundColor: "rgba(2,132,199,0.08)", fill: true, tension: 0.3 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+    });
+
+    new Chart(document.getElementById("predictionChart"), {
+        type: "line",
+        data: {
+            labels: predictionLabels,
+            datasets: [{ label: "Failure Probability (%)", data: failureProbabilities, borderColor: "#e11d48", backgroundColor: "rgba(225,29,72,0.08)", fill: true, tension: 0.3 }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: { y: { min: 0, max: 100 } }
+        }
+    });
+}
+</script>
+{% endblock %}

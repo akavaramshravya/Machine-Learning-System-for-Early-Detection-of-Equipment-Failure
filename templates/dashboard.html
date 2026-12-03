@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% block title %}Prediction Studio | Predictive Maintenance{% endblock %}
+
+{% block content %}
+{% set values = values | default({}, true) %}
+
+<section class="section">
+    <header class="page-heading">
+        <div>
+            <h1>Equipment Prediction Studio</h1>
+            <p class="muted">Select a machine or click a demo preset below to run live XGBoost failure diagnostics.</p>
+        </div>
+        <a class="button-outline" href="{{ url_for('add_equipment') }}">+ Register Machine</a>
+    </header>
+
+    <div class="prediction-grid">
+        <form class="card" method="post" action="{{ url_for('dashboard') }}">
+            <h2>Sensor Telemetry Input</h2>
+
+            {% if error %}
+                <p class="form-error" role="alert">{{ error }}</p>
+            {% endif %}
+
+            <!-- React Interactive Preset & Live Celsius Converter Mount -->
+            <div id="react-sensor-presets"></div>
+
+            <div class="field">
+                <label for="equipment_id">Registered Equipment</label>
+                <select id="equipment_id" name="equipment_id" required>
+                    <option value="">Choose registered equipment...</option>
+                    {% for item in equipment %}
+                        <option value="{{ item.equipment_id }}"
+                            {% if values.get('equipment_id') == item.equipment_id or (not values.get('equipment_id') and loop.first) %}selected{% endif %}>
+                            {{ item.equipment_id }} · Type {{ item.equipment_type }}{% if item.product_id %} ({{ item.product_id }}){% endif %}
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            {% if equipment %}
+                <div class="fields">
+                    {% for name, label, minimum, example in dashboard_fields %}
+                        <div class="field">
+                            <label for="{{ name }}">{{ label }}</label>
+                            <input id="{{ name }}"
+                                   name="{{ name }}"
+                                   type="number"
+                                   min="{{ minimum }}"
+                                   step="any"
+                                   placeholder="e.g. {{ example }}"
+                                   value="{{ values.get(name, '') }}"
+                                   required>
+                        </div>
+                    {% endfor %}
+                </div>
+
+                <button class="button submit" type="submit" style="width: 100%;">
+                    Run Diagnostic Prediction →
+                </button>
+            {% else %}
+                <p class="empty-state">
+                    No equipment registered yet. <a href="{{ url_for('add_equipment') }}">Add equipment</a>
+                </p>
+            {% endif %}
+        </form>
+
+        <section class="card">
+            <h2>Diagnostic Output</h2>
+
+            {% if result %}
+                {% set probability = result.failure_probability * 100 %}
+                {% set failure = result.predicted_failure == 1 %}
+
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+                    <span class="status {{ 'status-danger' if failure else 'status-success' }}">
+                        {{ result.prediction_label }}
+                    </span>
+                    <span class="badge {{ 'badge-danger' if result.risk_level == 'Critical' else ('badge-warning' if result.risk_level == 'Warning' else 'badge-success') }}">
+                        {{ result.risk_level }} Risk
+                    </span>
+                </div>
+
+                <!-- React Animated Circular SVG Gauges Mount -->
+                <div id="react-gauge-mount"
+                     data-probability="{{ '%.2f'|format(probability) }}"
+                     data-health="{{ '%.2f'|format(result.health_score or 0) }}"
+                     data-failure="{{ result.predicted_failure }}">
+                    <p class="probability">{{ "%.2f"|format(probability) }}%</p>
+                </div>
+
+                <dl class="result-details">
+                    <div>
+                        <dt>Equipment ID</dt>
+                        <dd><a href="{{ url_for('equipment_detail', equipment_id=result.equipment_id) }}">{{ result.equipment_id }}</a></dd>
+                    </div>
+                    <div>
+                        <dt>Health Status</dt>
+                        <dd>
+                            <span class="badge {{ 'badge-success' if result.health_status == 'Good' else ('badge-warning' if result.health_status == 'Moderate' else 'badge-danger') }}">
+                                {{ result.health_status }} ({{ "%.1f"|format(result.health_score) }} / 100)
+                            </span>
+                        </dd>
+                    </div>
+                    {% if result.specific_failure_type %}
+                        <div>
+                            <dt>Specific Failure Type (T38)</dt>
+                            <dd>
+                                <span class="badge {{ 'badge-danger' if result.specific_failure_type != 'No Failure' else 'badge-success' }}">
+                                    {{ result.specific_failure_type if failure else (result.specific_failure_type ~ ' · Top Mode: ' ~ result.top_specific_failure_mode) }}
+                                </span>
+                            </dd>
+                        </div>
+                    {% endif %}
+                    <div>
+                        <dt>Abnormal Sensors</dt>
+                        <dd>{{ result.abnormal_sensors }}</dd>
+                    </div>
+                    <div>
+                        <dt>Primary Issue</dt>
+                        <dd>{{ result.primary_issue }}</dd>
+                    </div>
+                    <div>
+                        <dt>Recommended Action</dt>
+                        <dd>{{ result.action_type }} ({{ result.estimated_downtime }})</dd>
+                    </div>
+                </dl>
+
+                {% if result.shap_drivers %}
+                    <div style="margin: 12px 0; padding: 11px 14px; border-radius: 10px; background: #eef2ff; border: 1px solid #c7d2fe; font-size: 0.81rem;">
+                        <strong style="display: block; margin-bottom: 5px; color: #312e81;">Exact TreeSHAP Top Feature Drivers (T41)</strong>
+                        {% for d in result.shap_drivers %}
+                            <div style="display: flex; justify-content: space-between; padding: 2px 0; color: #1e1b4b;">
+                                <span>{{ d.feature }} ({{ d.value }})</span>
+                                <span style="font-weight: 700; color: {{ '#e11d48' if d.shap_contribution > 0 else '#059669' }};">
+                                    {{ "%+.2f"|format(d.shap_contribution) }} SHAP
+                                </span>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+
+                {% if result.recommended_actions %}
+                    <div style="margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 0.82rem;">
+                        <strong style="display: block; margin-bottom: 6px; color: #0f172a;">Maintenance Steps</strong>
+                        <ul style="margin: 0; padding-left: 18px; color: #334155;">
+                            {% for step in result.recommended_actions %}
+                                <li>{{ step }}</li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                {% endif %}
+
+                {% if result.alert %}
+                    <p class="alert-banner" style="margin: 12px 0;" role="status">
+                        <strong>{{ result.alert.risk_level }} Alert ({{ result.alert.status }}):</strong>
+                        {{ result.alert.alert_description }}
+                    </p>
+                {% endif %}
+
+                <a class="button-outline" style="width: 100%;" href="{{ url_for('equipment_detail', equipment_id=result.equipment_id) }}">
+                    View Complete Equipment History →
+                </a>
+            {% else %}
+                <div class="empty-state">
+                    <p style="font-weight: 600; color: #334155; margin-bottom: 4px;">Ready for Telemetry</p>
+                    <p style="margin: 0; font-size: 0.82rem;">Click a Quick Demo Preset on the left or enter custom sensor values to view animated health gauges and failure diagnostics.</p>
+                </div>
+            {% endif %}
+        </section>
+    </div>
+</section>
+{% endblock %}
